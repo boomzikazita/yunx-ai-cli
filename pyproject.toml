@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yunx-ai"
+version = "0.2.0"
+description = "云析(YunX)手法的命令行版：视频 7 平台 / 网盘 10 家 / 磁力 / GitHub，纯 HTTP + 可选 MCP"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "AGPL-3.0-or-later" }
+authors = [{ name = "boomzikazita" }]
+keywords = ["douyin", "xiaohongshu", "bilibili", "netdisk", "cli", "mcp"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
+  "Environment :: Console",
+]
+
+[project.optional-dependencies]
+cookie = ["playwright>=1.40"]
+
+[project.scripts]
+yunx-ai = "yunx_ai.cli:main"
+yunx-ai-mcp = "yunx_ai.mcp_server:serve"

@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""yunx-ai 命令行垫片。"""
+import sys, os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from yunx_ai.cli import main
+raise SystemExit(main())

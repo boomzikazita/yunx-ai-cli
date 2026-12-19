@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+*.part
+*.part[0-9]
+.cache/
+.src/
+.downloads/
+*.mp4
+*.mp3
+*.jpg
+*.png
+!docs/*.png
+.venv/
+build/
+dist/
+*.egg-info/
