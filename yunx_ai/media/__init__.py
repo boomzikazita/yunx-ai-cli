@@ -38,6 +38,8 @@ def _load(name: str):
 
 def detect(url: str) -> str:
     text = (url or "").strip()
+    if text.isdigit() and len(text) >= 10:  # 裸 aweme_id 按抖音处理
+        return "douyin"
     for name, patterns in _PLATFORMS:
         if any(re.search(p, text) for p in patterns):
             return name
