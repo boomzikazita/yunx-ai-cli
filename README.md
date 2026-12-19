@@ -5,6 +5,12 @@
 
 **非官方项目。** 与 YunX 作者无隶属关系；实现是按行为重写，未复制其代码。详见 [DISCLAIMER.md](DISCLAIMER.md)。
 
+## 仓库
+
+- 源码：https://github.com/boomzikazita/yunx-ai-cli
+- 发布：https://github.com/boomzikazita/yunx-ai-cli/releases/tag/v0.2.0
+- 版本：v0.2.0（CI 在 Python 3.10 / 3.12 上跑语法检查 + 9 项单元测试 + 安装校验）
+
 ## 功能
 
 | 类别 | 覆盖 | 说明 |
