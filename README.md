@@ -20,7 +20,7 @@
 | P2P | magnet / `.torrent` / ed2k | 调用本机已有的 aria2c（推荐）或 gopeed，不内嵌引擎 |
 | GitHub | 仓库信息 / 文件直链 / Release 资产 / 分支归档 | 可用 `GITHUB_TOKEN` 提高限额 |
 | 下载 | Range 分片并发 + 断点续传 / HLS / DASH 合轨 | DASH 合轨需要 ffmpeg（会自动找 Playwright 自带的那个） |
-| MCP | `resolve` / `download` / `probe` | 给 DSH、Claude Desktop 等直接调用 |
+| MCP | `resolve` / `download` / `netdisk` / `github` / `magnet` / `probe` | 给 DSH、Claude Desktop 等直接调用 |
 
 ## 安装
 

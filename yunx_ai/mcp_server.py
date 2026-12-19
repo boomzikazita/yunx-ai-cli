@@ -42,6 +42,41 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "netdisk",
+        "description": "解析网盘分享链接（夸克/UC/迅雷/百度/139/123/115/光鸭/蓝奏/蓝奏优享），返回目录与直链。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "网盘分享链接（可带提取码）"},
+                "download": {"type": "boolean", "description": "是否下载到本地"},
+                "out_dir": {"type": "string", "description": "保存目录"},
+            },
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "github",
+        "description": "GitHub 仓库信息 / 文件直链 / Release 资产 / 分支归档。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string"},
+                "download": {"type": "boolean"},
+                "out_dir": {"type": "string"},
+            },
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "magnet",
+        "description": "磁力/BT 种子/ed2k，交给本机 P2P 引擎（aria2c 优先）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"link": {"type": "string"}, "out_dir": {"type": "string"}},
+            "required": ["link"],
+        },
+    },
+    {
         "name": "probe",
         "description": "端到端健康检查：抖音固定样例 + 小红书 feed 首条，返回各项是否可用。",
         "inputSchema": {"type": "object", "properties": {}},
@@ -52,6 +87,49 @@ TOOLS: list[dict[str, Any]] = [
 def _text(payload: Any, is_error: bool = False) -> dict:
     body = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False, indent=2)
     return {"content": [{"type": "text", "text": body}], "isError": is_error}
+
+
+def _generic(name: str, args: dict) -> dict:
+    """netdisk / github / magnet 的薄封装：复用 CLI 的实现，不强求下载。"""
+    from . import media, magnet, netdisk
+    from types import SimpleNamespace
+
+    if name == "netdisk":
+        mod = netdisk.detect(args["url"])
+        if not mod:
+            return _text({"error": "认不出网盘平台"}, is_error=True)
+        share = mod.client.parse(args["url"])
+        listing = {
+            "platform": mod.platform, "verified": mod.verified, "title": share.title,
+            "files": [{"name": f.name, "size": f.size, "dir": f.is_dir} for f in share.files],
+        }
+        if not args.get("download"):
+            return _text(listing)
+        out = Path(args.get("out_dir") or "~/下载/yunx-ai").expanduser()
+        saved = []
+        for item in share.files:
+            if item.is_dir:
+                continue
+            link = mod.client.direct(share, item)
+            path = download_one(link.url, out, item.name, headers=link.headers)
+            saved.append({"path": str(path), "size": path.stat().st_size})
+        listing["saved"] = saved
+        return _text(listing)
+
+    if name == "github":
+        from . import github as gh
+
+        result = gh.resolve(args["url"])
+        if not args.get("download"):
+            return _text(result)
+        out = Path(args.get("out_dir") or "~/下载/yunx-ai").expanduser()
+        saved = []
+        for m in result.get("media", []):
+            path = download_one(m["url"], out, m["filename"], headers=m.get("headers"))
+            saved.append({"path": str(path), "size": path.stat().st_size})
+        return _text({"title": result.get("title"), "saved": saved})
+
+    return _text(magnet.start(args["link"], Path(args.get("out_dir") or "~/下载/yunx-ai").expanduser()))
 
 
 def call_tool(name: str, args: dict) -> dict:
@@ -73,6 +151,8 @@ def call_tool(name: str, args: dict) -> dict:
             path = download_one(m["url"], out, m["filename"], headers=m.get("headers"))
             saved.append({"path": str(path), "kind": m["kind"], "size": path.stat().st_size})
         return _text({"platform": result["platform"], "title": result["title"], "saved": saved})
+    if name in ("netdisk", "github", "magnet"):
+        return _generic(name, args)
     if name == "probe":
         from .cli import cmd_probe
         from types import SimpleNamespace
