@@ -531,3 +531,7 @@ class Client:
             },
             size=size,
         )
+
+
+# ---- 模块级实例：netdisk 适配层按 mod.client.parse/direct 调用 ----
+client = Client()

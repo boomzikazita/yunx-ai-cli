@@ -72,3 +72,29 @@ class TestMagnet(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestNetdiskRouting(unittest.TestCase):
+    """十个网盘的分享链接分派（离线，不联网）。"""
+
+    SAMPLES = {
+        "https://pan.quark.cn/s/abcdef": "quark",
+        "https://drive.uc.cn/s/abc123": "uc",
+        "https://pan.xunlei.com/s/VOabc?pwd=1234": "xunlei",
+        "https://pan.baidu.com/s/1AbC?pwd=ab12": "baidu",
+        "https://yun.139.com/shareweb/#/w/i/abc": "c139",
+        "https://www.123pan.com/s/abcd-efgh": "pan123",
+        "https://115.com/s/swabcdef": "pan115",
+        "https://www.guangyapan.com/s/abc": "guangya",
+        "https://wwx.lanzoux.com/iabc": "lanzou",
+        "https://www.ilanzou.com/s/abc": "ilanzou",
+    }
+
+    def test_routing(self):
+        from yunx_ai import netdisk
+
+        for url, expect in self.SAMPLES.items():
+            mod = netdisk.detect(url)
+            self.assertIsNotNone(mod, url)
+            self.assertEqual(mod.platform, expect, url)
+            self.assertTrue(callable(getattr(mod.client, "parse", None)), expect)
+            self.assertTrue(callable(getattr(mod.client, "direct", None)), expect)
