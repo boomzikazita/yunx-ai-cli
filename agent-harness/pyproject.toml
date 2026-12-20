@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cli-anything-yunx"
-version = "0.3.0"
+version = "0.4.0"
 description = "YunX（云析）全功能 CLI：视频 7 平台 / 网盘 10 家 / 磁力 / GitHub / 任务 / 账号 / 历史 / 收藏"
 readme = "README.md"
 requires-python = ">=3.10"

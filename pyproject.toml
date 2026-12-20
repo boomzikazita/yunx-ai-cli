@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "yunx-ai"
-version = "0.2.0"
+version = "0.4.0"
 description = "云析(YunX)手法的命令行版：视频 7 平台 / 网盘 10 家 / 磁力 / GitHub，纯 HTTP + 可选 MCP"
 readme = "README.md"
 requires-python = ">=3.10"
