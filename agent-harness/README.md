@@ -21,8 +21,8 @@ cli-anything-yunx --help
 | 命令组 | 覆盖的 YunX 功能 | 对应上游入口 |
 |---|---|---|
 | `video resolve/download` | 7 平台解析、图集/分轨下载、批量文件 | ResolveScreen / VideoResultSection / VideoParseRepository |
-| `netdisk list/download` | 10 家分享解析、取链、`--select`、`--recursive`、`--allow-transfer` | ShareDetailScreen / *ResolveRepository |
-| `task list/show/run/pause/resume/retry/redownload/remove/clean` | 下载任务队列、并发、限速、断点续传、失败重试、重下 | DownloadManager / DownloadScreen |
+| `netdisk list/download/verify` | 10 家分享解析、取链、`--select`、`--recursive`（有 `list_dir` 的平台）、`--allow-transfer`、真实分享一键验证 | ShareDetailScreen / *ResolveRepository |
+| `task list/show/run/pause/resume/retry/redownload/remove/clean/worker` | 任务队列、并发、限速、断点续传、失败重试、重下、**运行中暂停**、后台 worker | DownloadManager / DownloadScreen |
 | `account list/add/remove/set-primary/remark/export/import` | 多账号、主账号、备注、删主补位、备份导出导入 | 各登录页 / SecureAccountDaos / AuthBackupManager |
 | `history list/clear` | 解析历史、1 小时去重、保留上限 | 解析历史（ResolveViewModel） |
 | `favorite list/add/remove` | 链接收藏与标签 | 收藏夹 |
@@ -32,6 +32,18 @@ cli-anything-yunx --help
 | `announcement list` | 应用内公告（只读） | AnnouncementApi |
 | `log export` | 诊断包（不含凭据） | DiagnosticLog / LogExporter |
 | `platforms` / `doctor` / `probe` | 能力清单与自检 | — |
+
+## 队列 / 后台 / 暂停
+
+```bash
+cli-anything-yunx video download "<链接>" --queue-only     # 只入队
+cli-anything-yunx task worker start                        # 后台 worker（start_new_session）
+cli-anything-yunx task pause 3                             # 运行中也可暂停：下个分块处停，分片保留
+cli-anything-yunx task resume 3 && cli-anything-yunx task run
+cli-anything-yunx task worker status / stop
+```
+
+分片带 SHA-256：下载时逐片算摘要，合并前逐片重算比对，不符即删片重下。
 
 ## 三种用法
 

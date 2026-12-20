@@ -22,6 +22,20 @@ from ..core import FetchError, request
 CHUNK_MIN = 4 << 20  # 4MB
 
 
+class DownloadCancelled(RuntimeError):
+    """调用方要求停止（pause / Ctrl-C）：已写入的分片保留，下次可续传。"""
+
+
+def _sha256_of(path: Path) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 class _RateLimiter:
     """极简令牌桶：按字节/秒限速，多线程共享（对应上游 download_speed_limit）。"""
 
@@ -79,22 +93,34 @@ def _size(url: str, headers: dict | None) -> int:
 
 
 def _fetch_range(url: str, headers: dict | None, start: int, end: int, dest: Path,
-                 limiter: "_RateLimiter | None" = None) -> None:
+                 limiter: "_RateLimiter | None" = None, should_stop=None,
+                 digest: dict | None = None) -> None:
     hdrs = dict(headers or {})
     hdrs["Range"] = f"bytes={start}-{end}"
+    import hashlib
+
+    h = hashlib.sha256()
+    have = dest.stat().st_size if dest.exists() else 0
+    if have:  # 续传：先把已有前缀喂进摘要
+        h.update(dest.read_bytes())
     req = urllib.request.Request(url, headers=hdrs)
     with urllib.request.urlopen(req, timeout=90) as resp, open(dest, "ab") as f:
         while True:
+            if should_stop and should_stop():
+                raise DownloadCancelled("用户请求暂停/停止")
             chunk = resp.read(1 << 16)
             if not chunk:
                 break
             f.write(chunk)
+            h.update(chunk)
             if limiter:
                 limiter.wait(len(chunk))
+    if digest is not None:
+        digest["sha256"] = h.hexdigest()
 
 
 def download(url: str, dest: Path, headers: dict | None = None, workers: int = DEFAULT_WORKERS,
-             limit_bps: int = 0) -> Path:
+             limit_bps: int = 0, should_stop=None, verify: bool = True) -> Path:
     """带断点续传的分片下载；无 Content-Length 时退化成单流。"""
     dest.parent.mkdir(parents=True, exist_ok=True)
     total = _size(url, headers)
@@ -116,6 +142,7 @@ def download(url: str, dest: Path, headers: dict | None = None, workers: int = D
     ranges = [(i * size, min(total - 1, (i + 1) * size - 1)) for i in range(parts)]
 
     limiter = _RateLimiter(limit_bps)
+    manifest: dict = {}
 
     def job(idx_range):
         idx, (start, end) = idx_range
@@ -123,7 +150,10 @@ def download(url: str, dest: Path, headers: dict | None = None, workers: int = D
         have = part.stat().st_size if part.exists() else 0
         if have > end - start:
             return
-        _fetch_range(url, headers, start + have, end, part, limiter)
+        info: dict = {}
+        _fetch_range(url, headers, start + have, end, part, limiter, should_stop, info)
+        if info.get("sha256") and verify:
+            manifest[str(idx)] = info["sha256"]
 
     with ThreadPoolExecutor(max_workers=parts) as pool:
         list(pool.map(job, enumerate(ranges)))
@@ -132,6 +162,10 @@ def download(url: str, dest: Path, headers: dict | None = None, workers: int = D
     with open(tmp, "wb") as out:
         for idx, _ in enumerate(ranges):
             part = dest.with_suffix(dest.suffix + f".part{idx}")
+            expect = manifest.get(str(idx))
+            if verify and expect and _sha256_of(part) != expect:
+                part.unlink(missing_ok=True)
+                raise FetchError(f"分片 {idx} 校验失败（已删除，请重下）")
             with open(part, "rb") as f:
                 shutil.copyfileobj(f, out)
     tmp.replace(dest)

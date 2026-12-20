@@ -85,8 +85,9 @@ def video_resolve(ctx, url, summary):
 @click.option("--select", default="", help="按序号挑选，如 1,3,5")
 @click.option("--batch-file", type=click.Path(exists=True, dir_okay=False), default=None,
               help="从文件批量读取链接（每行一条，支持 # 注释）")
+@click.option("--queue-only", is_flag=True, help="只入队，不立即执行（交给 task run/worker）")
 @click.pass_context
-def video_download(ctx, url, out, limit, video_only, select, batch_file):
+def video_download(ctx, url, out, limit, video_only, select, batch_file, queue_only):
     """入队并立即执行下载。"""
     links = [url]
     if batch_file:
@@ -100,7 +101,7 @@ def video_download(ctx, url, out, limit, video_only, select, batch_file):
             all_ids += engine.enqueue(link, out_dir=out, limit=limit, video_only=video_only, select=picked)
         except Exception as e:
             failures.append({"url": link, "error": f"{type(e).__name__}: {e}"[:200]})
-    stats = engine.run()
+    stats = engine.run() if not queue_only else {"ran": 0, "done": 0, "failed": 0, "skipped": True}
     emit({"queued": all_ids, "run": stats, "failures": failures},
          f"入队 {len(all_ids)} 个任务；执行 {stats['ran']}，成功 {stats['done']}，失败 {stats['failed']}"
          + (f"；{len(failures)} 条链接解析失败" if failures else ""),
@@ -134,6 +135,69 @@ def netdisk_list(ctx, url):
     emit(payload, "\n".join(lines), ctx.obj["json"])
 
 
+def _expand(mod, share, item, depth=0, out=None, seen=None):
+    """递归展开目录（适配器提供 list_dir 时才可用）。"""
+    out = out if out is not None else []
+    seen = seen if seen is not None else set()
+    if depth > 4:
+        return out
+    key = (item.fid, item.name)
+    if key in seen:
+        return out
+    seen.add(key)
+    list_dir = getattr(mod.client, "list_dir", None)
+    if not callable(list_dir):
+        raise click.ClickException(
+            f"{mod.platform} 适配器不提供 list_dir，无法递归；请进目录逐个下载或用 --select")
+    children = list_dir(share, item) or []
+    for child in children:
+        if child.is_dir:
+            _expand(mod, share, child, depth + 1, out, seen)
+        else:
+            out.append(child)
+    return out
+
+
+@netdisk.command("verify")
+@click.argument("platform")
+@click.option("--url", required=True, help="该平台的一条真实分享链接")
+@click.option("--allow-transfer", is_flag=True, help="允许转存后取链（写操作）")
+@click.pass_context
+def netdisk_verify(ctx, platform, url, allow_transfer):
+    """用真实分享跑一遍「列目录 → 取直链 → HEAD 可用性」，通过后本地记为已验证。"""
+    from yunx_ai.core import request
+
+    mod = netdisk_mod.available().get(platform)
+    if not mod:
+        raise click.ClickException(f"没有 {platform} 适配器；已实现：{_platforms_line(sorted(netdisk_mod.available()))}")
+    share = mod.client.parse(url)
+    files = [f for f in share.files if not f.is_dir]
+    if not files:
+        raise click.ClickException("分享里没有文件，无法验证取链")
+    item = files[0]
+    try:
+        if allow_transfer and callable(getattr(mod.client, "direct_via_transfer", None)):
+            link = mod.client.direct_via_transfer(share, item)
+        else:
+            link = mod.client.direct(share, item)
+    except NotImplementedError as e:
+        raise click.ClickException(f"取链未实现：{e}")
+    except Exception as e:
+        raise click.ClickException(f"取链失败：{type(e).__name__}: {e}"[:300])
+    head = None
+    try:
+        head = request(link.url, method="HEAD", headers=link.headers or {}, timeout=25).status
+    except Exception as e:
+        head = f"HEAD 失败：{type(e).__name__}"
+    passed = isinstance(head, int) and 200 <= head < 400
+    if passed:
+        state.setting_set(f"verified.{platform}", "1")
+    payload = {"platform": platform, "share": share.share_id, "file": item.name,
+               "head_status": head, "passed": passed}
+    emit(payload, f"{platform}: {'✅ 通过' if passed else '❌ 未通过'}（HEAD {head}）；"
+                  f"{'已记为已验证' if passed else '未记为已验证'}", ctx.obj["json"])
+
+
 @netdisk.command("download")
 @click.argument("url")
 @click.option("--out", default=None)
@@ -148,7 +212,15 @@ def netdisk_download(ctx, url, out, select, recursive, allow_transfer):
     if not mod:
         raise click.ClickException(f"认不出网盘平台；已实现：{_platforms_line(sorted(netdisk_mod.available()))}")
     share = mod.client.parse(url)
-    files = [f for f in share.files if not f.is_dir]
+    if recursive:
+        files = []
+        for f in share.files:
+            if f.is_dir:
+                files += _expand(mod, share, f)
+            else:
+                files.append(f)
+    else:
+        files = [f for f in share.files if not f.is_dir]
     if select:
         picked = [int(x) for x in select.split(",") if x.strip().isdigit()]
         files = [files[i - 1] for i in picked if 1 <= i <= len(files)]
@@ -255,6 +327,22 @@ def task_retry(ctx, task_id):
 def task_remove(ctx, task_id, delete_file):
     ok = engine.remove(task_id, delete_file=delete_file)
     emit({"task": task_id, "removed": ok}, "已删除" if ok else "没有该任务", ctx.obj["json"])
+
+
+@task.command("worker")
+@click.argument("action", type=click.Choice(["start", "stop", "status"]))
+@click.pass_context
+def task_worker(ctx, action):
+    """后台 worker：start 常驻执行排队任务，stop 通知退出，status 看进程。"""
+    if action == "start":
+        info = engine.start_detached()
+        emit(info, f"worker 已启动 pid={info['pid']}" if info["started"] else f"worker 已在跑 pid={info['pid']}",
+             ctx.obj["json"])
+    elif action == "stop":
+        engine.stop_worker()
+        emit({"stop": True}, "已发出停止信号（当前任务下个分块处停下）", ctx.obj["json"])
+    else:
+        emit(engine.worker_status(), json.dumps(engine.worker_status(), ensure_ascii=False), ctx.obj["json"])
 
 
 @task.command("clean")
@@ -543,7 +631,10 @@ def platforms_cmd(ctx):
     """列出支持的平台与实测状态。"""
     rows = [{"kind": "video", "platform": p, "verified": True} for p in media.supported()]
     for name, mod in sorted(netdisk_mod.available().items()):
-        rows.append({"kind": "netdisk", "platform": name, "verified": bool(getattr(mod, "verified", False))})
+        local = state.setting_get(f"verified.{name}") == "1"
+        rows.append({"kind": "netdisk", "platform": name,
+                     "verified": bool(getattr(mod, "verified", False)) or local,
+                     "verified_source": "code" if getattr(mod, "verified", False) else ("local" if local else "none")})
     emit(rows, "\n".join(f"{r['kind']:<8} {r['platform']:<10} {'✓' if r['verified'] else '未实测'}" for r in rows),
          ctx.obj["json"])
 

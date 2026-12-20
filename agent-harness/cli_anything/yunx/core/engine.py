@@ -11,11 +11,29 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path as _Path
+
 from yunx_ai import media
-from yunx_ai.core import FetchError
+from yunx_ai.core import HOME, FetchError
 from yunx_ai.engine import download as engine_dl
+from yunx_ai.engine.download import DownloadCancelled
 
 from . import state
+
+CTL = HOME / "ctl"          # 控制文件目录（pause-<id> / worker.stop / worker.pid）
+WORKER_LOG = HOME / "worker.log"
+
+
+def _pause_marker(task_id: int) -> _Path:
+    return CTL / f"pause-{task_id}"
+
+
+def _should_stop(task_id: int):
+    return lambda: _pause_marker(task_id).exists()
 
 
 def enqueue(link: str, out_dir: str | None = None, limit: int = 0, video_only: bool = False,
@@ -51,13 +69,18 @@ def enqueue(link: str, out_dir: str | None = None, limit: int = 0, video_only: b
 
 def _run_one(task: dict) -> None:
     dest = Path(task["out_dir"]) / task["filename"]
+    marker = _pause_marker(task["id"])
+    marker.unlink(missing_ok=True)
     state.task_update(task["id"], status="running")
     try:
         limit = int(state.setting_get("download_speed_limit") or 0)
         path = engine_dl.download(task["url"], dest, headers=task.get("headers") or {},
-                                  limit_bps=limit)
+                                  limit_bps=limit, should_stop=_should_stop(task["id"]))
         state.task_update(task["id"], status="done", downloaded=path.stat().st_size,
                           size=path.stat().st_size, error="")
+    except DownloadCancelled:
+        marker.unlink(missing_ok=True)
+        state.task_update(task["id"], status="paused", error="用户暂停")
     except FetchError as e:
         state.task_update(task["id"], status="failed", error=str(e)[:300])
     except Exception as e:  # 单任务失败不拖垮队列
@@ -79,18 +102,26 @@ def run(max_tasks: int = 0) -> dict:
 
 
 def pause(task_id: int) -> bool:
+    """排队中的任务直接置 paused；运行中的任务写暂停标记，下载器在下一个分块处停下。"""
     task = state.task_get(task_id)
-    if not task or task["status"] != "queued":
+    if not task:
         return False
-    state.task_update(task_id, status="paused")
-    return True
+    if task["status"] == "queued":
+        state.task_update(task_id, status="paused")
+        return True
+    if task["status"] == "running":
+        CTL.mkdir(parents=True, exist_ok=True)
+        _pause_marker(task_id).write_text("pause", encoding="utf-8")
+        return True
+    return False
 
 
 def resume(task_id: int) -> bool:
     task = state.task_get(task_id)
     if not task or task["status"] != "paused":
         return False
-    state.task_update(task_id, status="queued")
+    _pause_marker(task_id).unlink(missing_ok=True)
+    state.task_update(task_id, status="queued", error="")
     return True
 
 
@@ -126,3 +157,65 @@ def remove(task_id: int, delete_file: bool = False) -> bool:
             part.unlink(missing_ok=True)
     state.task_update(task_id, status="removed")
     return True
+
+# ------------------------------------------------------------------ 后台 worker
+
+
+def worker(interval: float = 2.0, once: bool = False) -> dict:
+    """常驻执行排队任务；`CTL/worker.stop` 出现时退出。"""
+    CTL.mkdir(parents=True, exist_ok=True)
+    (CTL / "worker.pid").write_text(str(os.getpid()), encoding="utf-8")
+    (CTL / "worker.stop").unlink(missing_ok=True)
+    ran = failed = 0
+    try:
+        while True:
+            if (CTL / "worker.stop").exists():
+                break
+            queued = state.task_list(status="queued", limit=1)
+            if not queued:
+                if once:
+                    break
+                time.sleep(interval)
+                continue
+            task = queued[0]
+            _run_one(task)
+            if (state.task_get(task["id"]) or {}).get("status") == "done":
+                ran += 1
+            else:
+                failed += 1
+            if once:
+                break
+    finally:
+        (CTL / "worker.pid").unlink(missing_ok=True)
+    return {"done": ran, "failed": failed}
+
+
+def start_detached() -> dict:
+    """后台拉起 worker（start_new_session，父进程退出不影响）。"""
+    CTL.mkdir(parents=True, exist_ok=True)
+    if worker_status().get("running"):
+        return {"started": False, "pid": worker_status().get("pid")}
+    cmd = [sys.executable, "-m", "cli_anything.yunx.cli", "task", "worker"]
+    log = open(WORKER_LOG, "ab")
+    proc = subprocess.Popen(cmd, stdout=log, stderr=log, start_new_session=True,
+                            cwd=str(Path(__file__).resolve().parents[3]))
+    time.sleep(0.5)
+    return {"started": True, "pid": proc.pid}
+
+
+def stop_worker() -> bool:
+    CTL.mkdir(parents=True, exist_ok=True)
+    (CTL / "worker.stop").write_text("stop", encoding="utf-8")
+    return True
+
+
+def worker_status() -> dict:
+    pid_file = CTL / "worker.pid"
+    pid = int(pid_file.read_text().strip()) if pid_file.exists() else 0
+    if pid:
+        try:
+            os.kill(pid, 0)
+            return {"running": True, "pid": pid}
+        except OSError:
+            return {"running": False, "pid": pid, "note": "pid 文件残留，进程已不在"}
+    return {"running": False, "pid": 0}

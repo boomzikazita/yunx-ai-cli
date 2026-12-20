@@ -83,11 +83,20 @@
 
 ## 7. 已知缺口（下一步 refine 的方向）
 
-1. 网盘 10 家全部 `verified=False`，需要真实账号逐个实测并改标记；
-2. 子目录递归下载：适配器 `list_dir` 只在部分平台实现，CLI 目前只列根目录；
-3. 分片级 SHA-256 校验、Live Photo 合成未移植；
-4. `task pause` 只暂停排队态，运行中任务无法优雅暂停（上游有真正的暂停/续传）；
-5. 上游实验性的多账号轮换取链、多源分片未实现；
-6. 分片级 SHA-256、全量 SHA-256 校验未移植；DASH 不重试不断点、HLS 串行且不支持断点；
-7. Live Photo 合成（动图降级存静图）未移植；
-8. 上游「完成后关机」「下载时防休眠」不移植（前者危险、后者是 GUI 进程能力）。
+已解决（v0.4.0）：
+
+- ✅ 子目录递归：`netdisk download --recursive`，对提供 `list_dir` 的 5 家（baidu/pan115/quark/uc/xunlei）生效，其余明确报错；
+- ✅ 分片级 SHA-256：下载时逐片算，合并前比对，不符删片；
+- ✅ 运行中暂停：`task pause` 写控制标记，下载器在下一个分块处停下（分片保留），`resume` 后从断点续；
+- ✅ 后台 worker：`task worker start/stop/status`（start_new_session，父进程退出不影响）；
+- ✅ 真实分享验证：`netdisk verify <platform> --url <分享链接>`，通过后本地记 `verified.<platform>`，`platforms` 显示来源（code/local）；
+- ✅ 限速：`download_speed_limit`（字节/秒，多线程共享令牌桶）；
+- ✅ 重下：`task redownload`。
+
+仍未做：
+
+1. 10 家网盘的真实账号验证——只能由持有账号的人跑 `netdisk verify`，代码侧不改 `verified`；
+2. Live Photo 合成（动图降级存静图）；
+3. DASH 断点与重试、HLS 断点（上游也没有），HLS 分片串行；
+4. 上游实验性的多账号轮换取链、多源分片；
+5. 「完成后关机」「下载时防休眠」不移植（前者危险、后者是 GUI 进程能力）。

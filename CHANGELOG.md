@@ -1,5 +1,15 @@
 # 更新日志
 
+## v0.4.0 — refine：暂停/递归/校验/worker
+
+- `task pause` 支持**运行中暂停**（控制标记 + 分块边界检查，分片保留），`resume` 断点续传；
+- 新增后台 worker：`task worker start|stop|status`（start_new_session，独立于父进程）；
+- `netdisk download --recursive`（对提供 `list_dir` 的 5 家生效）与 `netdisk verify`（真实分享一键验证，本地记 verified）；
+- 引擎分片级 SHA-256：下载时逐片计算，合并前逐片比对，不符删片；
+- `download_speed_limit` 令牌桶限速；`task redownload` 清片重下；`video download --queue-only`；
+- 设置键白名单（56 键）+ 数值范围校验（并发 1–10 / 线程 1–512）；
+- 新增 `announcement show`（标注 viewCount+1 副作用）。
+
 ## v0.3.0 — CLI-Anything harness
 
 - 新增 `agent-harness/`（按 [CLI-Anything](https://github.com/HKUDS/CLI-Anything) 规范）：`cli-anything-yunx` 命令组。

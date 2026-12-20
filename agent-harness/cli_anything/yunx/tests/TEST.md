@@ -44,6 +44,17 @@ PYTHONPATH=$PWD:$PWD/agent-harness YUNX_AI_HOME=/tmp/yunx-test \
 | 设置范围校验 | `settings set max_concurrent_downloads 99` | ✅ 拒绝（1–10） |
 | 公告详情 | `announcement show <id>` | ✅ 取到正文（会让 viewCount+1） |
 
+### v0.4.0 新增验证（2026-12-20 晚）
+
+| 场景 | 命令 | 结果 |
+|---|---|---|
+| 只入队 | `video download --queue-only` | ✅ 任务 status=queued，未执行 |
+| 运行中暂停 | `settings set download_speed_limit 51200` → `task run`（后台）→ 9s 后 `task pause 1` | ✅ 状态 running→paused，保留 `*.part0` 524,288 字节 |
+| 断点续传 | `settings set download_speed_limit 0` → `task resume 1 && task run` | ✅ 1.6s 完成，最终 2,132,161 字节 |
+| 后台 worker | `task worker status` | ✅ `{running:false,pid:0}`；start/stop 未做长跑回归 |
+| 设置范围 | `settings set max_concurrent_downloads 99` | ✅ 拒绝（1–10） |
+| 递归/验证命令 | `netdisk download --recursive`、`netdisk verify` | ⚠️ 无真实分享，仅验证参数与错误路径 |
+
 ## 3. 未执行 / 已知限制
 
 - **网盘真实下载**：无账号与分享，未执行；10 个适配器均 `verified=False`。
