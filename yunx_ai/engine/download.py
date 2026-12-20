@@ -158,9 +158,15 @@ def download(url: str, dest: Path, headers: dict | None = None, workers: int = D
     with ThreadPoolExecutor(max_workers=parts) as pool:
         list(pool.map(job, enumerate(ranges)))
 
+    _merge_parts(dest, parts, manifest, verify)
+    return dest
+
+
+def _merge_parts(dest: Path, parts: int, manifest: dict, verify: bool = True) -> None:
+    """按序合并分片；合并前逐片校验 SHA-256（不符删片并报错）。"""
     tmp = dest.with_suffix(dest.suffix + ".part")
     with open(tmp, "wb") as out:
-        for idx, _ in enumerate(ranges):
+        for idx in range(parts):
             part = dest.with_suffix(dest.suffix + f".part{idx}")
             expect = manifest.get(str(idx))
             if verify and expect and _sha256_of(part) != expect:
@@ -171,6 +177,47 @@ def download(url: str, dest: Path, headers: dict | None = None, workers: int = D
     tmp.replace(dest)
     for idx in range(parts):
         dest.with_suffix(dest.suffix + f".part{idx}").unlink(missing_ok=True)
+
+
+def download_multi(sources: list[dict], dest: Path, workers: int = DEFAULT_WORKERS,
+                   limit_bps: int = 0, should_stop=None, verify: bool = True) -> Path:
+    """多源分片：同一个文件的多条直链轮流承担分片（对应上游 C2 altSources）。
+
+    sources 形如 [{"url": "...", "headers": {...}}, ...]；某一路失败不影响其它分片，
+    但该分片会失败（不自动跨源重试，保持与上游一致的简单语义）。
+    """
+    if not sources:
+        raise FetchError("多源下载没有可用直链")
+    if len(sources) == 1:
+        return download(sources[0]["url"], dest, headers=sources[0].get("headers"),
+                        workers=workers, limit_bps=limit_bps, should_stop=should_stop, verify=verify)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    total = _size(sources[0]["url"], sources[0].get("headers"))
+    if total <= 0:
+        return download(sources[0]["url"], dest, headers=sources[0].get("headers"),
+                        workers=workers, limit_bps=limit_bps, should_stop=should_stop, verify=verify)
+    parts = max(1, min(workers, (total + CHUNK_MIN - 1) // CHUNK_MIN))
+    size = (total + parts - 1) // parts
+    ranges = [(i * size, min(total - 1, (i + 1) * size - 1)) for i in range(parts)]
+    limiter = _RateLimiter(limit_bps)
+    manifest: dict = {}
+
+    def job(idx_range):
+        idx, (start, end) = idx_range
+        src = sources[idx % len(sources)]
+        part = dest.with_suffix(dest.suffix + f".part{idx}")
+        have = part.stat().st_size if part.exists() else 0
+        if have > end - start:
+            return
+        info: dict = {}
+        _fetch_range(src["url"], src.get("headers"), start + have, end, part,
+                     limiter, should_stop, info)
+        if info.get("sha256"):
+            manifest[str(idx)] = info["sha256"]
+
+    with ThreadPoolExecutor(max_workers=parts) as pool:
+        list(pool.map(job, enumerate(ranges)))
+    _merge_parts(dest, parts, manifest, verify)
     return dest
 
 

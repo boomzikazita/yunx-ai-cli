@@ -205,8 +205,10 @@ def netdisk_verify(ctx, platform, url, allow_transfer):
 @click.option("--recursive", is_flag=True, help="连子目录一起（适配器支持 list_dir 时）")
 @click.option("--allow-transfer", is_flag=True,
               help="允许『转存到自己网盘再取链』的写操作（百度/115 等，会占用你的网盘空间）")
+@click.option("--multi-account", is_flag=True, help="C1：按账号轮换取链（需该平台有多个账号）")
+@click.option("--multi-source", is_flag=True, help="C2：同一文件多账号各取一条直链、分片分流（需 ≥2 个账号）")
 @click.pass_context
-def netdisk_download(ctx, url, out, select, recursive, allow_transfer):
+def netdisk_download(ctx, url, out, select, recursive, allow_transfer, multi_account, multi_source):
     """取直链并下载。"""
     mod = netdisk_mod.detect(url)
     if not mod:
@@ -224,24 +226,31 @@ def netdisk_download(ctx, url, out, select, recursive, allow_transfer):
     if select:
         picked = [int(x) for x in select.split(",") if x.strip().isdigit()]
         files = [files[i - 1] for i in picked if 1 <= i <= len(files)]
-    results = []
-    for item in files:
-        try:
-            if allow_transfer and hasattr(mod.client, "direct_via_transfer"):
+    rotate = multi_account or state.setting_get("multi_account_download") == "true"
+    multi_src = multi_source or state.setting_get("multi_source_download") == "true"
+    if allow_transfer:
+        task_ids, results = [], []
+        out_dir = str(out or state.setting_get("out_dir"))
+        for item in files:
+            try:
                 link = mod.client.direct_via_transfer(share, item)
-            else:
-                link = mod.client.direct(share, item)
+            except Exception as e:
+                results.append({"name": item.name, "error": f"{type(e).__name__}: {e}"[:200]})
+                continue
+            task_ids.append(state.task_add(platform=mod.platform, source=url, title=share.title,
+                                           kind="file", filename=item.name, url=link.url,
+                                           headers=link.headers, out_dir=out_dir, size=item.size))
+            results.append({"name": item.name, "task": task_ids[-1]})
+    else:
+        try:
+            task_ids = engine.enqueue_netdisk(mod, share, files,
+                                              out_dir=out or state.setting_get("out_dir"),
+                                              rotate=rotate, multi_source=multi_src)
+            results = [{"name": f.name, "task": t} for f, t in zip(files, task_ids)]
         except NotImplementedError as e:
-            results.append({"name": item.name, "skipped": str(e)[:160]})
-            continue
+            raise click.ClickException(f"取链未实现：{e}")
         except Exception as e:
-            results.append({"name": item.name, "error": f"{type(e).__name__}: {e}"[:200]})
-            continue
-        task_id = state.task_add(platform=mod.platform, source=url, title=share.title,
-                                 kind="file", filename=item.name, url=link.url,
-                                 headers=link.headers, out_dir=str(out or state.setting_get("out_dir")),
-                                 size=item.size)
-        results.append({"name": item.name, "task": task_id})
+            raise click.ClickException(f"取链失败：{type(e).__name__}: {e}"[:300])
     stats = engine.run()
     emit({"platform": mod.platform, "tasks": results, "run": stats},
          f"{mod.platform}: 入队 {len(results)} 项；执行 {stats['ran']}，成功 {stats['done']}，失败 {stats['failed']}",

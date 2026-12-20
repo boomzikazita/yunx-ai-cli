@@ -134,3 +134,82 @@ class TestCLI(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestMultiAccountAndMultiSource(unittest.TestCase):
+    """C1（轮换取链）/ C2（多源分片）的离线验证：不联网，用桩客户端与桩分片函数。"""
+
+    def setUp(self):
+        state.DB_PATH = _TMP / "state-multi.db"
+        state.DB_PATH.unlink(missing_ok=True)
+        accounts.CREDS = _TMP / "creds-multi.json"
+        accounts.CREDS.unlink(missing_ok=True)
+
+    def _fake_mod(self, platform="quark"):
+        from types import SimpleNamespace
+        from yunx_ai.netdisk.base import cred
+
+        class FakeClient:
+            def __init__(self):
+                self.used = []
+
+            def direct(self, share, item):
+                self.used.append(cred(platform))
+                return SimpleNamespace(url=f"http://example/{item.name}", headers={"X": "1"})
+
+        return SimpleNamespace(platform=platform, client=FakeClient())
+
+    def test_rotation(self):
+        from types import SimpleNamespace
+        from cli_anything.yunx.core import engine
+        from yunx_ai.netdisk.base import ShareFile
+
+        accounts.add("quark", "c1")
+        accounts.add("quark", "c2")
+        mod = self._fake_mod()
+        files = [ShareFile(fid=str(i), name=f"f{i}.bin", size=1) for i in range(3)]
+        share = SimpleNamespace(share_id="s1", title="t")
+        engine.enqueue_netdisk(mod, share, files, str(_TMP), rotate=True)
+        self.assertEqual(mod.client.used, ["c1", "c2", "c1"])
+
+    def test_multi_source_task(self):
+        from types import SimpleNamespace
+        from cli_anything.yunx.core import engine
+        from yunx_ai.netdisk.base import ShareFile
+
+        accounts.add("quark", "c1")
+        accounts.add("quark", "c2")
+        mod = self._fake_mod()
+        files = [ShareFile(fid="1", name="a.bin", size=1)]
+        share = SimpleNamespace(share_id="s2", title="t")
+        ids = engine.enqueue_netdisk(mod, share, files, str(_TMP), multi_source=True)
+        task = state.task_get(ids[0])
+        self.assertEqual(len(task["extra"]["sources"]), 2)
+        self.assertEqual(mod.client.used, ["c1", "c2"])
+
+    def test_download_multi_stripes_chunks(self):
+        import hashlib
+        from yunx_ai.engine import download as dl
+
+        seen = []
+
+        def fake_fetch(url, headers, start, end, dest, limiter=None, should_stop=None, digest=None):
+            seen.append(url)
+            data = b"x" * (end - start + 1)
+            with open(dest, "ab") as f:
+                f.write(data)
+            if digest is not None:
+                digest["sha256"] = hashlib.sha256(dest.read_bytes()).hexdigest()
+
+        orig_fetch, orig_size = dl._fetch_range, dl._size
+        dl._fetch_range, dl._size = fake_fetch, lambda url, headers: 10 * 1024 * 1024
+        try:
+            dest = _TMP / "multi.bin"
+            dest.unlink(missing_ok=True)
+            out = dl.download_multi(
+                [{"url": "http://a", "headers": {}}, {"url": "http://b", "headers": {}}],
+                dest, workers=4, verify=False)
+            self.assertEqual(out.stat().st_size, 10 * 1024 * 1024)
+            self.assertIn("http://a", seen)
+            self.assertIn("http://b", seen)
+        finally:
+            dl._fetch_range, dl._size = orig_fetch, orig_size

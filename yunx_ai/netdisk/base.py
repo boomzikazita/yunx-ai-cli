@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -69,5 +70,39 @@ def save_creds(platform: str, value) -> None:
     path.chmod(0o600)
 
 
+# 运行时凭据覆盖（多账号轮换用）：不落盘，只在 with 块内生效
+_OVERRIDE: dict[str, object] = {}
+
+
+@contextlib.contextmanager
+def credential_override(platform: str, value):
+    """临时指定某平台用哪个账号的凭据（多账号轮换取链时逐个切换）。"""
+    had = platform in _OVERRIDE
+    old = _OVERRIDE.get(platform)
+    _OVERRIDE[platform] = value
+    try:
+        yield value
+    finally:
+        if had:
+            _OVERRIDE[platform] = old
+        else:
+            _OVERRIDE.pop(platform, None)
+
+
+def _normalize(value):
+    """兼容「扁平字符串」与「多账号 dict」两种存法，返回主账号的值。"""
+    if isinstance(value, dict):
+        items = value.get("accounts") or []
+        for item in items:
+            if item.get("is_primary"):
+                return item.get("value")
+        if items:
+            return items[0].get("value")
+        return None
+    return value
+
+
 def cred(platform: str):
-    return load_creds().get(platform)
+    if platform in _OVERRIDE:
+        return _OVERRIDE[platform]
+    return _normalize(load_creds().get(platform))

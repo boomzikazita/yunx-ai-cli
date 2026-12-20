@@ -1,5 +1,13 @@
 # 更新日志
 
+## v0.5.0 — 多账号轮换（C1）与多源分片（C2）
+
+- `netdisk download --multi-account`：同一批文件按账号轮换取链（对应上游实验性 C1）；
+- `netdisk download --multi-source`：同一文件多账号各取一条直链，分片轮流走不同源（对应 C2，`extra.sources` 落库）；
+- 引擎新增 `download_multi()`：多源分片 + 逐片 SHA-256 + 限速 + 可中断，与单源共用合并逻辑；
+- 凭据覆盖上下文 `credential_override()`：不落盘，只在取链瞬间切换账号；
+- 两个开关也可由 `settings multi_account_download / multi_source_download` 设默认。
+
 ## v0.4.0 — refine：暂停/递归/校验/worker
 
 - `task pause` 支持**运行中暂停**（控制标记 + 分块边界检查，分片保留），`resume` 断点续传；

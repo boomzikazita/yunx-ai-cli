@@ -21,7 +21,7 @@ cli-anything-yunx --help
 | 命令组 | 覆盖的 YunX 功能 | 对应上游入口 |
 |---|---|---|
 | `video resolve/download` | 7 平台解析、图集/分轨下载、批量文件 | ResolveScreen / VideoResultSection / VideoParseRepository |
-| `netdisk list/download/verify` | 10 家分享解析、取链、`--select`、`--recursive`（有 `list_dir` 的平台）、`--allow-transfer`、真实分享一键验证 | ShareDetailScreen / *ResolveRepository |
+| `netdisk list/download/verify` | 10 家分享解析、取链、`--select`、`--recursive`、`--allow-transfer`、`--multi-account`(C1)、`--multi-source`(C2)、真实分享一键验证 | ShareDetailScreen / *ResolveRepository |
 | `task list/show/run/pause/resume/retry/redownload/remove/clean/worker` | 任务队列、并发、限速、断点续传、失败重试、重下、**运行中暂停**、后台 worker | DownloadManager / DownloadScreen |
 | `account list/add/remove/set-primary/remark/export/import` | 多账号、主账号、备注、删主补位、备份导出导入 | 各登录页 / SecureAccountDaos / AuthBackupManager |
 | `history list/clear` | 解析历史、1 小时去重、保留上限 | 解析历史（ResolveViewModel） |
@@ -44,6 +44,18 @@ cli-anything-yunx task worker status / stop
 ```
 
 分片带 SHA-256：下载时逐片算摘要，合并前逐片重算比对，不符即删片重下。
+
+### 多账号轮换（C1）与多源分片（C2）
+
+```bash
+# C1：同一批文件按账号轮换取链（需该平台有 ≥2 个账号）
+cli-anything-yunx netdisk download "<分享>" --multi-account
+# C2：同一个文件由多个账号各取一条直链，分片轮流走不同源（需 ≥2 个账号）
+cli-anything-yunx netdisk download "<分享>" --multi-source --select 1
+```
+
+两者都只做「读分享 + 取直链」，**不转存、不占你的网盘空间**；上游 C1 还会检查各账号剩余空间（因为它是转存流程），
+本工具不做转存，所以跳过该检查。也可以在 `settings set multi_account_download true` 里设为默认。
 
 ## 三种用法
 

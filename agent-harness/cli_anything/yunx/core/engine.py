@@ -21,7 +21,9 @@ from yunx_ai import media
 from yunx_ai.core import HOME, FetchError
 from yunx_ai.engine import download as engine_dl
 from yunx_ai.engine.download import DownloadCancelled
+from yunx_ai.netdisk.base import credential_override
 
+from . import accounts as acc_store
 from . import state
 
 CTL = HOME / "ctl"          # 控制文件目录（pause-<id> / worker.stop / worker.pid）
@@ -74,8 +76,13 @@ def _run_one(task: dict) -> None:
     state.task_update(task["id"], status="running")
     try:
         limit = int(state.setting_get("download_speed_limit") or 0)
-        path = engine_dl.download(task["url"], dest, headers=task.get("headers") or {},
-                                  limit_bps=limit, should_stop=_should_stop(task["id"]))
+        sources = (task.get("extra") or {}).get("sources") or []
+        if len(sources) > 1:
+            path = engine_dl.download_multi(sources, dest, limit_bps=limit,
+                                            should_stop=_should_stop(task["id"]))
+        else:
+            path = engine_dl.download(task["url"], dest, headers=task.get("headers") or {},
+                                      limit_bps=limit, should_stop=_should_stop(task["id"]))
         state.task_update(task["id"], status="done", downloaded=path.stat().st_size,
                           size=path.stat().st_size, error="")
     except DownloadCancelled:
@@ -219,3 +226,47 @@ def worker_status() -> dict:
         except OSError:
             return {"running": False, "pid": pid, "note": "pid 文件残留，进程已不在"}
     return {"running": False, "pid": 0}
+
+
+# ------------------------------------------------------------------ 网盘多账号 / 多源（上游 C1 / C2）
+
+def platform_accounts(platform: str) -> list[str]:
+    return [a.get("value", "") for a in acc_store.accounts(platform) if a.get("value")]
+
+
+def enqueue_netdisk(mod, share, items, out_dir: str, rotate: bool = False,
+                    multi_source: bool = False) -> list[int]:
+    """网盘文件入队。
+
+    rotate=True（上游 C1）：同一批文件按账号轮换取链，分散单账号风控/限速；
+    multi_source=True（上游 C2）：同一个文件由多个账号各取一条直链，分片轮流走不同源。
+    两者都只做「读取分享 + 取直链」，不转存、不占网盘空间。
+    """
+    platform = getattr(mod, "platform", "")
+    values = platform_accounts(platform)
+    out = _Path(out_dir).expanduser()
+    ids: list[int] = []
+    for idx, item in enumerate(items):
+        sources: list[dict] = []
+        if multi_source and len(values) > 1:
+            for value in values:
+                with credential_override(platform, value):
+                    link = mod.client.direct(share, item)
+                sources.append({"url": link.url, "headers": link.headers or {}})
+            primary = sources[0]
+        else:
+            value = values[idx % len(values)] if (rotate and values) else None
+            if value:
+                with credential_override(platform, value):
+                    link = mod.client.direct(share, item)
+            else:
+                link = mod.client.direct(share, item)
+            primary = {"url": link.url, "headers": link.headers or {}}
+        ids.append(state.task_add(
+            platform=platform, source=share.share_id or share.title, title=share.title,
+            kind="file", filename=item.name, url=primary["url"], headers=primary["headers"],
+            out_dir=str(out), size=item.size,
+            extra={"sources": sources if len(sources) > 1 else [],
+                   "account": ("multi" if len(sources) > 1 else (values[idx % len(values)] and "rotated") or "default")},
+        ))
+    return ids
