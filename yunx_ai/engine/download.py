@@ -20,6 +20,26 @@ from pathlib import Path
 from ..core import FetchError, request
 
 CHUNK_MIN = 4 << 20  # 4MB
+
+
+class _RateLimiter:
+    """极简令牌桶：按字节/秒限速，多线程共享（对应上游 download_speed_limit）。"""
+
+    def __init__(self, bps: int = 0):
+        import time as _t
+        self.bps = max(0, int(bps or 0))
+        self._t0 = _t.monotonic()
+        self._bytes = 0
+        self._t = _t
+
+    def wait(self, n: int) -> None:
+        if not self.bps:
+            return
+        self._bytes += n
+        target = self._bytes / self.bps
+        elapsed = self._t.monotonic() - self._t0
+        if target > elapsed:
+            self._t.sleep(target - elapsed)
 DEFAULT_WORKERS = 8
 FFMPEG_CANDIDATES = (
     os.environ.get("FFMPEG") or "",
@@ -58,7 +78,8 @@ def _size(url: str, headers: dict | None) -> int:
         return 0
 
 
-def _fetch_range(url: str, headers: dict | None, start: int, end: int, dest: Path) -> None:
+def _fetch_range(url: str, headers: dict | None, start: int, end: int, dest: Path,
+                 limiter: "_RateLimiter | None" = None) -> None:
     hdrs = dict(headers or {})
     hdrs["Range"] = f"bytes={start}-{end}"
     req = urllib.request.Request(url, headers=hdrs)
@@ -68,16 +89,25 @@ def _fetch_range(url: str, headers: dict | None, start: int, end: int, dest: Pat
             if not chunk:
                 break
             f.write(chunk)
+            if limiter:
+                limiter.wait(len(chunk))
 
 
-def download(url: str, dest: Path, headers: dict | None = None, workers: int = DEFAULT_WORKERS) -> Path:
+def download(url: str, dest: Path, headers: dict | None = None, workers: int = DEFAULT_WORKERS,
+             limit_bps: int = 0) -> Path:
     """带断点续传的分片下载；无 Content-Length 时退化成单流。"""
     dest.parent.mkdir(parents=True, exist_ok=True)
     total = _size(url, headers)
     if total <= 0:
         tmp = dest.with_suffix(dest.suffix + ".part")
+        limiter = _RateLimiter(limit_bps)
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=90) as r, open(tmp, "wb") as f:
-            shutil.copyfileobj(r, f)
+            while True:
+                chunk = r.read(1 << 16)
+                if not chunk:
+                    break
+                f.write(chunk)
+                limiter.wait(len(chunk))
         tmp.replace(dest)
         return dest
 
@@ -85,13 +115,15 @@ def download(url: str, dest: Path, headers: dict | None = None, workers: int = D
     size = (total + parts - 1) // parts
     ranges = [(i * size, min(total - 1, (i + 1) * size - 1)) for i in range(parts)]
 
+    limiter = _RateLimiter(limit_bps)
+
     def job(idx_range):
         idx, (start, end) = idx_range
         part = dest.with_suffix(dest.suffix + f".part{idx}")
         have = part.stat().st_size if part.exists() else 0
         if have > end - start:
             return
-        _fetch_range(url, headers, start + have, end, part)
+        _fetch_range(url, headers, start + have, end, part, limiter)
 
     with ThreadPoolExecutor(max_workers=parts) as pool:
         list(pool.map(job, enumerate(ranges)))

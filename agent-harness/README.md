@@ -22,7 +22,7 @@ cli-anything-yunx --help
 |---|---|---|
 | `video resolve/download` | 7 平台解析、图集/分轨下载、批量文件 | ResolveScreen / VideoResultSection / VideoParseRepository |
 | `netdisk list/download` | 10 家分享解析、取链、`--select`、`--recursive`、`--allow-transfer` | ShareDetailScreen / *ResolveRepository |
-| `task list/show/run/pause/resume/retry/remove/clean` | 下载任务队列、并发、断点续传、失败重试 | DownloadManager / DownloadScreen |
+| `task list/show/run/pause/resume/retry/redownload/remove/clean` | 下载任务队列、并发、限速、断点续传、失败重试、重下 | DownloadManager / DownloadScreen |
 | `account list/add/remove/set-primary/remark/export/import` | 多账号、主账号、备注、删主补位、备份导出导入 | 各登录页 / SecureAccountDaos / AuthBackupManager |
 | `history list/clear` | 解析历史、1 小时去重、保留上限 | 解析历史（ResolveViewModel） |
 | `favorite list/add/remove` | 链接收藏与标签 | 收藏夹 |

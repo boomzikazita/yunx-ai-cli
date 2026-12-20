@@ -53,7 +53,9 @@ def _run_one(task: dict) -> None:
     dest = Path(task["out_dir"]) / task["filename"]
     state.task_update(task["id"], status="running")
     try:
-        path = engine_dl.download(task["url"], dest, headers=task.get("headers") or {})
+        limit = int(state.setting_get("download_speed_limit") or 0)
+        path = engine_dl.download(task["url"], dest, headers=task.get("headers") or {},
+                                  limit_bps=limit)
         state.task_update(task["id"], status="done", downloaded=path.stat().st_size,
                           size=path.stat().st_size, error="")
     except FetchError as e:
@@ -97,6 +99,19 @@ def retry(task_id: int) -> bool:
     if not task or task["status"] != "failed":
         return False
     state.task_update(task_id, status="queued", error="")
+    return True
+
+
+def redownload(task_id: int) -> bool:
+    """清掉已落盘与分片后重新排队（对齐上游 redownload：新建任务并清旧分片）。"""
+    task = state.task_get(task_id)
+    if not task:
+        return False
+    target = Path(task["out_dir"]) / task["filename"]
+    target.unlink(missing_ok=True)
+    for part in Path(task["out_dir"]).glob(task["filename"] + ".part*"):
+        part.unlink(missing_ok=True)
+    state.task_update(task_id, status="queued", error="", downloaded=0)
     return True
 
 

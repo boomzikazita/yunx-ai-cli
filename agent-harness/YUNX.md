@@ -67,10 +67,27 @@
 - 端到端（联网）：`video resolve`（B站/抖音）、`video download`（抖音 2MB 样例）、`announcement list`、`probe`
 - 证据记录：`cli_anything/yunx/tests/TEST.md`
 
+## 6.5 与上游的行为差异（有意偏离，不是 bug）
+
+| 项 | 上游 YunX | 本 CLI | 原因 |
+|---|---|---|---|
+| 任务状态 | 5 个持久化整数：PENDING/DOWNLOADING/PAUSED/COMPLETED/FAILED | `queued/running/paused/done/failed/removed` | 语义对齐；`removed` 是本工具自加，便于 list 过滤 |
+| 暂停 | `pause()` 对任意状态都写 PAUSED（会把 COMPLETED 改成已暂停） | 只允许 `queued → paused` | 上游是已知缺陷，不复制 |
+| 中断恢复 | 启动时把 PENDING/DOWNLOADING 统一改成 PAUSED | 保留 `queued`，靠分片文件续传 | 我们无后台进程，用队列语义更直观 |
+| 解析历史 | **无保留上限**（表会无限长） | 默认保留 200 条（`history_limit` 可调） | 主动加保护；上游也承认没有清理逻辑 |
+| 公告 | 列表每次计入「客户端启动数」、详情让 viewCount+1 | 同（无法避免），文档标注副作用 | 只能如实提示，不轮询 |
+| 设置键 | 无 VM 校验，直接读写 SharedPreferences | 56 键白名单 + 数值范围校验（1–10 / 1–512 等） | CLI 没有 UI 兜底，必须自己拦 |
+| 分片规划 | `min(max(bySize, threads*8), max(1,total/256KB), 512)`，主池 70% + 弹性区 30% | 按 4MB 均分、并发 = 线程数 | 简化实现；大文件效率低于上游 |
+| 限速 | 令牌桶 `download_speed_limit` | 已实现同语义（字节/秒，多线程共享） | 对齐 |
+| 完成后关机 | 有（倒计时 60s 真关机） | **不实现** | 危险动作不该由 CLI 隐式触发 |
+
 ## 7. 已知缺口（下一步 refine 的方向）
 
 1. 网盘 10 家全部 `verified=False`，需要真实账号逐个实测并改标记；
 2. 子目录递归下载：适配器 `list_dir` 只在部分平台实现，CLI 目前只列根目录；
 3. 分片级 SHA-256 校验、Live Photo 合成未移植；
 4. `task pause` 只暂停排队态，运行中任务无法优雅暂停（上游有真正的暂停/续传）；
-5. 上游实验性的多账号轮换取链、多源分片未实现。
+5. 上游实验性的多账号轮换取链、多源分片未实现；
+6. 分片级 SHA-256、全量 SHA-256 校验未移植；DASH 不重试不断点、HLS 串行且不支持断点；
+7. Live Photo 合成（动图降级存静图）未移植；
+8. 上游「完成后关机」「下载时防休眠」不移植（前者危险、后者是 GUI 进程能力）。

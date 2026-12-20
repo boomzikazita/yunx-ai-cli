@@ -231,6 +231,15 @@ def task_resume(ctx, task_id):
     emit({"task": task_id, "resumed": ok}, "已恢复排队" if ok else "只有 paused 状态能恢复", ctx.obj["json"])
 
 
+@task.command("redownload")
+@click.argument("task_id", type=int)
+@click.pass_context
+def task_redownload(ctx, task_id):
+    """清掉文件与分片后重新排队（上游 redownload 语义）。"""
+    ok = engine.redownload(task_id)
+    emit({"task": task_id, "queued": ok}, "已重新排队（旧文件/分片已清）" if ok else "没有该任务", ctx.obj["json"])
+
+
 @task.command("retry")
 @click.argument("task_id", type=int)
 @click.pass_context
@@ -423,8 +432,23 @@ def settings_get(ctx, key):
 @settings.command("set")
 @click.argument("key")
 @click.argument("value")
+@click.option("--force", is_flag=True, help="允许写入白名单之外的键")
 @click.pass_context
-def settings_set(ctx, key, value):
+def settings_set(ctx, key, value, force):
+    if key not in state.KNOWN_KEYS and not force:
+        known = ", ".join(sorted(state.KNOWN_KEYS)[:12])
+        raise click.ClickException(f"未知设置键 {key}（上游 SettingsRepository 无此键）；确认要写请加 --force。已知键示例：{known} …")
+    # 范围校验（取自上游 SettingsRepository 的取值约束）
+    ranges = {"max_concurrent_downloads": (1, 10), "download_threads": (1, 512),
+              "history_limit": (10, 100000), "download_speed_limit": (0, 1 << 40)}
+    if key in ranges:
+        lo, hi = ranges[key]
+        try:
+            num = int(value)
+        except ValueError:
+            raise click.ClickException(f"{key} 需要整数")
+        if not lo <= num <= hi:
+            raise click.ClickException(f"{key} 取值范围 {lo}–{hi}，收到 {num}")
     state.setting_set(key, value)
     emit({"key": key, "value": value}, f"{key} = {value}", ctx.obj["json"])
 
@@ -474,9 +498,21 @@ def announcement():
     """公告（只读）。"""
 
 
+@announcement.command("show")
+@click.argument("item_id")
+@click.pass_context
+def announcement_show(ctx, item_id):
+    """读公告详情（注意：上游接口会让 viewCount+1）。"""
+    from yunx_ai import announcement as ann
+
+    detail = ann.detail(item_id)
+    emit(detail, f"{detail['title']}\n\n{detail['content'][:2000]}", ctx.obj["json"])
+
+
 @announcement.command("list")
 @click.pass_context
 def announcement_list(ctx):
+    """列公告（注意：上游把每次成功调用计入「客户端启动数」，不要轮询）。"""
     from yunx_ai import announcement as ann
 
     items = ann.list_items()

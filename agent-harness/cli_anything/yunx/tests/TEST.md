@@ -40,6 +40,10 @@ PYTHONPATH=$PWD:$PWD/agent-harness YUNX_AI_HOME=/tmp/yunx-test \
 | 账号 | `account add quark --value … --primary` + `account list` | ✅ 主账号/备注/长度正确（**用的是假值，仅验证存储语义**） |
 | 收藏 | `favorite add <抖音链接> --tags 学习,英语` | ✅ 平台识别 + 标签写入 |
 
+| `task redownload` | 清文件/分片后重新排队 | ✅（离线：状态回 queued、分片被清） |
+| 设置范围校验 | `settings set max_concurrent_downloads 99` | ✅ 拒绝（1–10） |
+| 公告详情 | `announcement show <id>` | ✅ 取到正文（会让 viewCount+1） |
+
 ## 3. 未执行 / 已知限制
 
 - **网盘真实下载**：无账号与分享，未执行；10 个适配器均 `verified=False`。
