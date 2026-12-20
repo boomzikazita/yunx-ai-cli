@@ -22,6 +22,21 @@
 | 下载 | Range 分片并发 + 断点续传 / HLS / DASH 合轨 | DASH 合轨需要 ffmpeg（会自动找 Playwright 自带的那个） |
 | MCP | `resolve` / `download` / `netdisk` / `github` / `magnet` / `probe` | 给 DSH、Claude Desktop 等直接调用 |
 
+## 两种入口
+
+| 入口 | 命令 | 说明 |
+|---|---|---|
+| 轻量 CLI + MCP | `yunx-ai` / `yunx-ai-mcp` | 本仓库 `yunx_ai/` 包，直接给 DSH 与脚本用 |
+| CLI-Anything harness | `cli-anything-yunx` | `agent-harness/`，遵循 [CLI-Anything](https://github.com/HKUDS/CLI-Anything) 规范：命令组 + `--json` + REPL + 测试 |
+
+```bash
+# harness 安装（需先装根包）
+uv venv .venv --python /usr/bin/python3
+uv pip install --python .venv/bin/python -e . -e agent-harness
+ln -sfn "$PWD/.venv/bin/cli-anything-yunx" ~/.local/bin/cli-anything-yunx
+cli-anything-yunx --help
+```
+
 ## 安装
 
 ```bash

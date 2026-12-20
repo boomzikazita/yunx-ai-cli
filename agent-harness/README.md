@@ -1,0 +1,71 @@
+# cli-anything-yunx
+
+> [YunX（云析）](https://github.com/tidain/YunX-Desktop) 的**全部非 GUI 能力**做成命令行：
+> 视频 7 平台、网盘 10 家、磁力/BT、GitHub、任务队列、多账号、历史、收藏、设置、公告、诊断导出。
+> 产出遵循 [CLI-Anything](https://github.com/HKUDS/CLI-Anything) 的 agent-harness 规范，带 `--json`、REPL 与测试。
+
+## 安装
+
+```bash
+cd yunx-ai          # 本仓库根目录（引擎 yunx_ai 在这里）
+uv venv .venv --python /usr/bin/python3
+uv pip install --python .venv/bin/python -e . -e agent-harness
+ln -sfn "$PWD/.venv/bin/cli-anything-yunx" ~/.local/bin/cli-anything-yunx
+cli-anything-yunx --help
+```
+
+要求：Python 3.10+、Click 8。引擎包 `yunx-ai` 必须先装（`pip install -e .` 在仓库根）。
+
+## 命令总览
+
+| 命令组 | 覆盖的 YunX 功能 | 对应上游入口 |
+|---|---|---|
+| `video resolve/download` | 7 平台解析、图集/分轨下载、批量文件 | ResolveScreen / VideoResultSection / VideoParseRepository |
+| `netdisk list/download` | 10 家分享解析、取链、`--select`、`--recursive`、`--allow-transfer` | ShareDetailScreen / *ResolveRepository |
+| `task list/show/run/pause/resume/retry/remove/clean` | 下载任务队列、并发、断点续传、失败重试 | DownloadManager / DownloadScreen |
+| `account list/add/remove/set-primary/remark/export/import` | 多账号、主账号、备注、删主补位、备份导出导入 | 各登录页 / SecureAccountDaos / AuthBackupManager |
+| `history list/clear` | 解析历史、1 小时去重、保留上限 | 解析历史（ResolveViewModel） |
+| `favorite list/add/remove` | 链接收藏与标签 | 收藏夹 |
+| `settings list/get/set` | 并发、线程、目录、画质 | SettingsRepository |
+| `github` | 仓库/文件/Release/归档 | GitHubApi / DownloadManager |
+| `magnet` | 磁力 / `.torrent` / ed2k | GopeedEngine / MagnetLink |
+| `announcement list` | 应用内公告（只读） | AnnouncementApi |
+| `log export` | 诊断包（不含凭据） | DiagnosticLog / LogExporter |
+| `platforms` / `doctor` / `probe` | 能力清单与自检 | — |
+
+## 三种用法
+
+```bash
+# 1) 人类可读
+cli-anything-yunx video resolve "https://www.bilibili.com/video/BV1GJ411x7h7" --summary
+
+# 2) Agent / 脚本：JSON
+cli-anything-yunx --json video resolve "<链接>"
+
+# 3) 交互式 REPL（直接运行）
+cli-anything-yunx
+```
+
+## 数据与凭据
+
+- 数据目录：`$YUNX_AI_HOME`（默认 `~/.cache/yunx-ai`）
+  - `state.db`（600）：任务 / 历史 / 收藏 / 设置
+  - `creds.json`（600）：多账号凭据（明文，见 [DISCLAIMER](../../DISCLAIMER.md)）
+  - `ttwid.txt`、`xhs_cookie.txt`：抖音匿名令牌 / 小红书登录态
+- 小红书 cookie 过期时：`yunx-ai cookie-refresh`（从浏览器 profile 导出）。
+
+## 与上游的功能对照（未 CLI 化的部分）
+
+| YunX 能力 | 本 CLI | 说明 |
+|---|---|---|
+| 视频/内嵌播放器 | ❌ | 只输出直链，播放交给本机播放器 |
+| 剪贴板分享链接检测 | ❌ | GUI 事件；可用 `pbpaste`/`xclip` 接管道 |
+| 系统托盘 / 桌面通知 | ❌ | GUI 专属 |
+| 主题/外观/动效 | ❌ | GUI 专属 |
+| 分片级 SHA-256 校验、Live Photo 合成 | 部分 | 引擎支持合轨；校验与动图合成未移植 |
+| 多账号 C1/C2（轮换取链/多源分片） | ❌ | 上游标注实验性，未移植 |
+
+## 许可与声明
+
+AGPL-3.0。非 YunX 官方项目；与上游作者无隶属关系；实现按行为重写，未复制 Kotlin 代码。
+使用边界见仓库根 [DISCLAIMER.md](../../DISCLAIMER.md)。

@@ -1,5 +1,14 @@
 # 更新日志
 
+## v0.3.0 — CLI-Anything harness
+
+- 新增 `agent-harness/`（按 [CLI-Anything](https://github.com/HKUDS/CLI-Anything) 规范）：`cli-anything-yunx` 命令组。
+- 覆盖：`video` / `netdisk` / `task` / `account` / `history` / `favorite` / `settings` / `github` / `magnet` / `announcement` / `log` / `platforms` / `doctor` / `probe`。
+- 新增本地状态库（sqlite）：任务队列（并发/重试/断点）、解析历史（1h 去重）、收藏（标签）、设置。
+- 新增多账号库：主账号/备注/增删/删主补位/导出导入。
+- 新增公告读取（上游公开接口）与诊断包导出（不含凭据）。
+- 测试：10 条离线单测 + 8 项端到端实测（见 `agent-harness/cli_anything/yunx/tests/TEST.md`）。
+
 ## v0.2.0 — 全功能 CLI
 
 - 新增 `video` 子命令：抖音 / 小红书 / 哔哩哔哩 / 快手 / 微博 / AcFun / Pixiv 七个平台统一入口。
